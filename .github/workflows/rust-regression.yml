@@ -5,6 +5,7 @@ on:
     paths:
       - "main.rs"
       - "tests/**"
+      - "cases_tiny"
       - ".github/workflows/rust-regression.yml"
   pull_request:
     paths:
@@ -38,3 +39,8 @@ jobs:
 
       - name: Run regression tests
         run: target/lookup16-regression
+
+      - name: Regenerate the canonical tiny case list
+        run: |
+          printf '3 2 2 9 1 0\n' | target/collatz-rust > target/cases_tiny.generated
+          diff --unified=3 cases_tiny target/cases_tiny.generated
