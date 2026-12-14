@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   opencl-pocl:
-    name: Run OpenCL kernel on PoCL CPU (N=20)
+    name: Run OpenCL kernel on PoCL CPU (N=22)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -37,7 +37,7 @@ jobs:
         run: |
           mkdir -p target
           g++ -std=c++17 -O3 -DNDEBUG \
-            -DCOLLATZ_MAXBITS=20 \
+            -DCOLLATZ_MAXBITS=22 \
             -DCOLLATZ_SPOTCHECK_FREQUENCY=1 \
             collatz_openclv2.cpp -lOpenCL -o target/collatz-opencl-cpu
 
