@@ -11,6 +11,7 @@ on:
     paths:
       - "main.rs"
       - "tests/**"
+      - "cases_tiny"
       - ".github/workflows/rust-regression.yml"
   workflow_dispatch:
 
