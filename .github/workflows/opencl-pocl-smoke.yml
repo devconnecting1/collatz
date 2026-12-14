@@ -1,0 +1,51 @@
+name: OpenCL CPU end-to-end smoke test
+
+on:
+  push:
+    paths:
+      - "collatz_openclv2.cpp"
+      - "compute_kernel2.cl"
+      - ".github/workflows/opencl-pocl-smoke.yml"
+  pull_request:
+    paths:
+      - "collatz_openclv2.cpp"
+      - "compute_kernel2.cl"
+      - ".github/workflows/opencl-pocl-smoke.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  opencl-pocl:
+    name: Run OpenCL kernel on PoCL CPU (N=20)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install OpenCL CPU runtime and compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes g++ ocl-icd-opencl-dev pocl-opencl-icd clinfo
+
+      - name: Confirm OpenCL CPU device exists
+        run: clinfo --list
+
+      - name: Compile bounded OpenCL verification build
+        run: |
+          mkdir -p target
+          g++ -std=c++17 -O3 -DNDEBUG \
+            -DCOLLATZ_MAXBITS=20 \
+            -DCOLLATZ_SPOTCHECK_FREQUENCY=1 \
+            collatz_openclv2.cpp -lOpenCL -o target/collatz-opencl-cpu
+
+      - name: Run Collatz verification through OpenCL CPU
+        run: |
+          printf '3 2 2 9 0 0\n' | target/collatz-opencl-cpu > target/stdout.txt 2> target/stderr.txt
+          cat target/stderr.txt
+          test ! -s target/stdout.txt
+          grep -q 'Selected OpenCL device type: CPU' target/stderr.txt
+          grep -Eq 'Spot checks = [1-9][0-9]*\.' target/stderr.txt
+          ! grep -q 'Spot check failed' target/stderr.txt
