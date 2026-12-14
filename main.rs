@@ -16,13 +16,13 @@ Note that we work with T^k(n) + 1 internally instead of T^k(n).
 use std::io::{self, Read};
 
 const MAXBITS: u32 = 50;
-const STEPSIZE: usize = 16;
+pub(crate) const STEPSIZE: usize = 16;
 const LASTBITS: u32 = 6; //tuned.
 const LASTBITSTEPS: usize = ((1 << LASTBITS) + 63)/64;
 const MAXBITSINITIAL: u32 = MAXBITS - LASTBITS;
-const STEPSIZEINITIAL: usize = 24;
-const NUMERATOR: u32 = 306; // NUMERATOR/DENOMINATOR is a rational approximation to log(2)/log(3)
-const DENOMINATOR: u32 = 485;
+pub(crate) const STEPSIZEINITIAL: usize = 24;
+pub(crate) const NUMERATOR: u32 = 306; // NUMERATOR/DENOMINATOR is a rational approximation to log(2)/log(3)
+pub(crate) const DENOMINATOR: u32 = 485;
 const THREEPOWEROFFSET: u32 = MAXBITSINITIAL * NUMERATOR / DENOMINATOR + 1;
 const ONETHIRD: u32 = 2863311531; // Multiplicative inverse in the units in Z/2^32.
 const PRINTINGCASES: bool = true;
@@ -63,6 +63,23 @@ struct PrecomputedData {
     mod9sieve: [Vec<u64>; 9],
 }
 
+pub(crate) fn descent_sieve(value_after_k_steps: u128, start: u128) -> bool {
+    value_after_k_steps < start
+}
+
+pub(crate) fn growth_sieve(k: u32, odd_steps: u32) -> bool {
+    NUMERATOR * k >= DENOMINATOR * odd_steps
+}
+
+pub(crate) fn path_merging_sieve(k: u32, odd_steps: u32, trailing_evens: u32) -> bool {
+    trailing_evens >= 2 && trailing_evens % 2 == 0 && k > 0 && odd_steps > 0
+        && growth_sieve(k - 1, odd_steps - 1)
+}
+
+pub(crate) fn mod9_sieve_keeps(residue: u32) -> bool {
+    !matches!(residue % 9, 2 | 4 | 5 | 8)
+}
+
 
 fn main() {
     // We make the array a little bit longer than necessary to avoid having to wrap around.
@@ -98,12 +115,36 @@ fn main() {
     eprintln!("numcases = {}", numcases);
 }
 
-fn doubleeven(upordown: u32, i: usize) -> bool {
+pub(crate) fn doubleeven(upordown: u32, i: usize) -> bool {
     let a = ((upordown >> i) + 1).trailing_zeros() as usize;
     if i + a + 2 > STEPSIZEINITIAL { return false; }
     if (upordown >> (i + a)) & 0b11 == 0 { return true; }
-
     return false;
+}
+
+pub(crate) fn lookahead_maxval(upordown: u32) -> i32 {
+    let mut curval = 0i32;
+    let mut maxval = 0i32;
+    let mut numevens = 0u32;
+    let mut seen_odd = false;
+    for i in 0..STEPSIZEINITIAL {
+        if upordown & (1 << i) != 0 {
+            if curval + NUMERATOR as i32 > maxval && doubleeven(upordown, i) {
+                maxval = curval + NUMERATOR as i32;
+            }
+            curval -= (DENOMINATOR - NUMERATOR) as i32;
+            numevens = 0;
+            seen_odd = true;
+        } else {
+            curval += NUMERATOR as i32;
+            numevens += 1;
+            if seen_odd && numevens % 2 == 0 {
+                maxval = maxval.max(curval + (DENOMINATOR - NUMERATOR) as i32);
+            }
+        }
+        maxval = maxval.max(curval);
+    }
+    maxval
 }
 
 fn precompute(data: &mut PrecomputedData) {
@@ -141,35 +182,9 @@ fn precompute(data: &mut PrecomputedData) {
                 n = n/2 + 1;
             }
         }
-        let mut curval = 0i32;
-        let mut maxval = 0i32;
-        let mut numevens = 0u32;
-        let mut seen_odd = false;
-        // Then compute the maximal dip.
-        for i in 0..STEPSIZEINITIAL {
-            if upordown & (1 << i) != 0 {
-                if curval + NUMERATOR as i32 > maxval {
-                    // This is the two even steps sieve from the paper.
-                    if doubleeven(upordown, i) == true {
-                        maxval = curval + NUMERATOR as i32;
-                    }
-                }
-                curval -= (DENOMINATOR - NUMERATOR) as i32;
-                numevens = 0;
-                seen_odd = true;
-            } else {
-                curval += NUMERATOR as i32;
-                numevens += 1;
-                // If numevens % 2 == 0 then we can "go backwards". This is the Path-Merging
-                // Sieve from the paper.
-                if seen_odd == true && numevens % 2 == 0 {
-                    if curval + (DENOMINATOR - NUMERATOR) as i32 > maxval {
-                        maxval = curval + (DENOMINATOR - NUMERATOR) as i32;
-                    }
-                 }
-            }
-            if curval > maxval { maxval = curval; }
-        }
+        // Compute the maximal dip using the independently testable
+        // path-merging and odd-even-even score implementation.
+        let maxval = lookahead_maxval(upordown);
         for a in 0..NUMARRAYS {
             if maxval <= cutoffs[a] {
                 let index = n0 as usize * data.magicnumbers[a] as usize & ((1 << STEPSIZEINITIAL) - 1);
@@ -196,7 +211,7 @@ fn precompute(data: &mut PrecomputedData) {
     for a in 0..9 {
         let mut redmod9 = a;
         for i in 0..(64 * data.mod9sieve[a].len()) {
-            if redmod9 == 0 || redmod9 == 1 || redmod9 == 3 || redmod9 == 6 || redmod9 == 7 {
+            if mod9_sieve_keeps(redmod9 as u32) {
                 data.mod9sieve[a][i/64] |= 1 << (i % 64);
             }
             redmod9 += redmod9step;
@@ -215,22 +230,20 @@ fn search1(base: u128, // starting number, accurate mod 2^sigfig
                           // of (2m-1)/3.
            data: &PrecomputedData // Contains data needed for search2. We're just keeping it safe.
            ) -> u64 {
-    if number <= base { return 0; }
-    if NUMERATOR * sigfig >= DENOMINATOR * threepower { return 0; }
+    if descent_sieve(number - 1, base) { return 0; }
+    if growth_sieve(sigfig, threepower) { return 0; }
 
     // This checks if m = number - 1 is congruent to 2 mod 3. If it is then its path joins
     // with (2m-1)/3, and if (2m-1)/3 is smaller than base we can abort.
     // By doing it this way we avoid checking the number we just came from.
     // When we go backwards that decreases sigfig by 1 and threepower by 1. Saves ~7%
-    if numevens >= 2 && numevens % 2 == 0 {
-        if NUMERATOR * (sigfig - 1) >= DENOMINATOR * (threepower - 1) { return 0; }
-    }
+    if path_merging_sieve(sigfig, threepower, numevens) { return 0; }
 
     if sigfig == MAXBITSINITIAL {
         return search2(base, threepower, number, doubleeven, data);
     }
 
-    let doubleinplay: u32 = { if NUMERATOR * (sigfig + 1) >= DENOMINATOR * threepower { 1 } else { 0 } };
+    let doubleinplay: u32 = if growth_sieve(sigfig + 1, threepower) { 1 } else { 0 };
 
     // Special code for splitting up into cases.
     if PRINTINGCASES == true {
