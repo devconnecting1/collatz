@@ -24,6 +24,7 @@
 // #include <time.h>
 #include <unistd.h>
 #include <random>
+#include <cstdlib>
 
 // This is purely to make the Rust names for integer types work:
 using u8 = std::uint8_t;
@@ -37,7 +38,16 @@ using u128 = __uint128_t;
 
 // Adjust MAXBITS and CUTOFFPOWER to your liking before compiling.
 // Experiment with the remaining constants at your own risk.
-const u32 MAXBITS = 45;
+// CI can set COLLATZ_MAXBITS to run a bounded end-to-end CPU OpenCL test.
+#ifndef COLLATZ_MAXBITS
+#define COLLATZ_MAXBITS 45
+#endif
+#ifndef COLLATZ_SPOTCHECK_FREQUENCY
+#define COLLATZ_SPOTCHECK_FREQUENCY 1000
+#endif
+static_assert(COLLATZ_MAXBITS > 10, "COLLATZ_MAXBITS must be greater than LASTBITS (10)");
+static_assert(COLLATZ_SPOTCHECK_FREQUENCY > 0, "spot-check frequency must be positive");
+const u32 MAXBITS = COLLATZ_MAXBITS;
 const u32 CUTOFFPOWER = 100; // Must be at least 96.
 const u128 LARGENUMBERCUTOFF = (u128)1 << CUTOFFPOWER;
 const u32 U32LARGENUMBERCUTOFF = (u32)1 << (CUTOFFPOWER - 96);
@@ -49,7 +59,7 @@ const u32 NUMERATOR = 306; // NUMERATOR / DENOMINATOR is a rational
 const u32 DENOMINATOR = 485;
 const u32 LASTBITSTEPS = ((1 << LASTBITS) + 31)/32;
 const u32 HASHTABLESIZE = 256;
-const u32 SPOTCHECKFREQUENCY = 1000;
+const u32 SPOTCHECKFREQUENCY = COLLATZ_SPOTCHECK_FREQUENCY;
 
 constexpr u32 THREEPOWERSU32[17] = {1, 3, 9, 27, 81, 243, 729, 2187, 6561,
                                     19683, 59049, 177147, 531441, 1594323,
@@ -129,17 +139,45 @@ int main() {
 
     cl_int err;
 
-    // 1. Platform
-    cl_platform_id platform;
-    err = clGetPlatformIDs(1, &platform, nullptr);
+    // Prefer a GPU, but fall back to a CPU OpenCL implementation for CI.
+    cl_uint platform_count = 0;
+    err = clGetPlatformIDs(0, nullptr, &platform_count);
+    if (err != CL_SUCCESS || platform_count == 0)
+        throw std::runtime_error("No OpenCL platform found");
+
+    std::vector<cl_platform_id> platforms(platform_count);
+    err = clGetPlatformIDs(platform_count, platforms.data(), nullptr);
     if (err != CL_SUCCESS)
         throw std::runtime_error("clGetPlatformIDs failed");
 
-    // 2. Device
-    cl_device_id device;
-    err = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, 1, &device, nullptr);
-    if (err != CL_SUCCESS)
-        throw std::runtime_error("clGetDeviceIDs failed");
+    cl_platform_id platform = nullptr;
+    cl_device_id device = nullptr;
+    cl_device_type selected_device_type = 0;
+    const cl_device_type preferred_types[] = {CL_DEVICE_TYPE_GPU, CL_DEVICE_TYPE_CPU};
+
+    for (cl_device_type device_type : preferred_types) {
+        for (cl_platform_id candidate_platform : platforms) {
+            cl_device_id candidate_device = nullptr;
+            cl_uint device_count = 0;
+            cl_int device_error = clGetDeviceIDs(
+                candidate_platform, device_type, 1, &candidate_device, &device_count
+            );
+            if (device_error == CL_SUCCESS && device_count > 0) {
+                platform = candidate_platform;
+                device = candidate_device;
+                selected_device_type = device_type;
+                break;
+            }
+        }
+        if (device != nullptr) break;
+    }
+
+    if (device == nullptr)
+        throw std::runtime_error("No OpenCL GPU or CPU device found");
+
+    std::cerr << "Selected OpenCL device type: "
+              << ((selected_device_type == CL_DEVICE_TYPE_GPU) ? "GPU" : "CPU")
+              << std::endl;
 
     // 3. Context
     cl_context ctx = clCreateContext(
@@ -165,8 +203,13 @@ int main() {
         throw std::runtime_error("clCreateCommandQueue failed");
 
     std::ifstream file("compute_kernel2.cl");
+    if (!file)
+        throw std::runtime_error("Failed to open compute_kernel2.cl");
+
     std::string src((std::istreambuf_iterator<char>(file)),
                     std::istreambuf_iterator<char>());
+    if (src.empty())
+        throw std::runtime_error("compute_kernel2.cl is empty");
     const char* src_cstr = src.c_str();
     cl_program program = clCreateProgramWithSource(ctx, 1, &src_cstr, nullptr, &err);
     err = clBuildProgram(program, 1, &device, "", nullptr, nullptr);
@@ -581,7 +624,8 @@ u64 launchkernel(PrecomputedData* data, u32 bigindex, cl_mem d_flat,
         }
         // fprintf(stderr, "Spot check: hash = %X, hash2 = %X\n", hash, hash2);
         if (hash != hash2) {
-            fprintf(stderr, "Spot check failed\n");
+            fprintf(stderr, "Spot check failed: device hash %X, CPU hash %X\n", hash, hash2);
+            std::exit(EXIT_FAILURE);
         }
         data->spot_check_count += 1;
     }

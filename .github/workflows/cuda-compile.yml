@@ -1,0 +1,30 @@
+name: CUDA compile validation
+
+on:
+  push:
+    paths:
+      - "collatz_cudav7.cu"
+      - ".github/workflows/cuda-compile.yml"
+  pull_request:
+    paths:
+      - "collatz_cudav7.cu"
+      - ".github/workflows/cuda-compile.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  nvcc-compile:
+    name: Compile CUDA source with NVCC (no GPU execution)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record environment
+        run: |
+          docker --version
+          grep -E 'MAXBITS|CUTOFFPOWER|STEPSIZEINITIAL|LASTBITS|BATCHSIZE' collatz_cudav7.cu | head -n 10
+      - name: Compile CUDA translation unit
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src nvidia/cuda:12.6.3-devel-ubuntu22.04 nvcc -std=c++17 -O3 -arch=sm_86 -maxrregcount=34 -c collatz_cudav7.cu -o /tmp/collatz_cudav7.o

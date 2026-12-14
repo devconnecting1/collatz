@@ -1,0 +1,103 @@
+name: Collatz research validation
+
+on:
+  push:
+    paths:
+      - "main.rs"
+      - "tests/**"
+      - "research/**"
+      - "cases_tiny"
+      - "collatz_openclv2.cpp"
+      - "compute_kernel2.cl"
+      - ".github/workflows/research-validation.yml"
+  pull_request:
+    paths:
+      - "main.rs"
+      - "tests/**"
+      - "research/**"
+      - "cases_tiny"
+      - "collatz_openclv2.cpp"
+      - "compute_kernel2.cl"
+      - ".github/workflows/research-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sieve-audit:
+    name: Independent sieve property tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Compile production Rust verifier
+        run: |
+          mkdir -p target
+          rustc --edition=2021 -C opt-level=3 main.rs -o target/collatz-rust
+      - name: Compile and run lookup regression
+        run: |
+          rustc --edition=2021 --test -C opt-level=2 tests/lookup16_regression.rs -o target/lookup-test
+          target/lookup-test
+      - name: Compile and run separate sieve audits
+        run: |
+          rustc --edition=2021 --test -C opt-level=2 tests/sieve_properties.rs -o target/sieve-test
+          target/sieve-test --nocapture
+      - name: Regenerate canonical tiny residual cases
+        run: |
+          target/collatz-rust <<< '3 2 2 9 1 0' > target/cases_tiny.generated
+          diff --unified=3 cases_tiny target/cases_tiny.generated
+      - name: Run bounded end-to-end Rust verifier (N=22)
+        run: |
+          sed -e 's/const MAXBITS: u32 = 50;/const MAXBITS: u32 = 22;/' -e 's/const PRINTINGCASES: bool = true;/const PRINTINGCASES: bool = false;/' main.rs > target/main-n22.rs
+          rustc --edition=2021 -C opt-level=3 target/main-n22.rs -o target/collatz-n22
+          target/collatz-n22 <<< '3 2 2 9 1 0' > target/n22.stdout 2> target/n22.stderr
+          cat target/n22.stderr
+          test ! -s target/n22.stdout
+          grep -q 'numcases =' target/n22.stderr
+
+  lookup-benchmark:
+    name: Reproducible scalar vs lookup benchmark
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Record environment
+        run: |
+          uname -a
+          lscpu
+          rustc --version --verbose
+      - name: Compile deterministic benchmark
+        run: rustc --edition=2021 -C opt-level=3 research/benchmark_lookup16.rs -o target-benchmark
+      - name: Run benchmark
+        run: ./target-benchmark | tee benchmark-results.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collatz-lookup-benchmark-${{ github.run_id }}
+          path: benchmark-results.txt
+          if-no-files-found: error
+
+  opencl-pocl:
+    name: OpenCL kernel on CPU PoCL (N=22)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenCL CPU runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes g++ ocl-icd-opencl-dev pocl-opencl-icd clinfo
+      - name: List OpenCL devices
+        run: clinfo --list
+      - name: Compile OpenCL verifier
+        run: |
+          mkdir -p target
+          g++ -std=c++17 -O3 -DNDEBUG -DCOLLATZ_MAXBITS=22 -DCOLLATZ_SPOTCHECK_FREQUENCY=1 collatz_openclv2.cpp -lOpenCL -o target/collatz-opencl-cpu
+      - name: Run OpenCL verifier and check hashes
+        run: |
+          printf '3 2 2 9 0 0\n' | target/collatz-opencl-cpu > target/opencl.stdout 2> target/opencl.stderr
+          cat target/opencl.stderr
+          test ! -s target/opencl.stdout
+          grep -q 'Selected OpenCL device type: CPU' target/opencl.stderr
+          grep -Eq 'Spot checks = [1-9][0-9]*\.' target/opencl.stderr
+          ! grep -q 'Spot check failed' target/opencl.stderr
