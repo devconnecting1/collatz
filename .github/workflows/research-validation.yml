@@ -102,3 +102,26 @@ jobs:
           grep -q 'Selected OpenCL device type: CPU' target/opencl.stderr
           grep -Eq 'Spot checks = [1-9][0-9]*\.' target/opencl.stderr
           ! grep -q 'Spot check failed' target/opencl.stderr
+  huge-integer-macro:
+    name: GMP standard-polynomial verification of one 10M-digit input
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install GMP development files
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes g++ libgmp-dev
+      - name: Compile independent macro-step verifier
+        run: |
+          g++ -O3 -std=c++17 research/huge_integer/verify_random.cpp -lgmpxx -lgmp -o target-huge-collatz
+      - name: Exhaustively check standard polynomials on small residue families
+        run: ./target-huge-collatz --self-test --digits 1000 --max-macro-steps 10000
+      - name: Verify one deterministic large starting integer
+        run: |
+          ./target-huge-collatz --digits 10000000 --denominator 2 --seed 0xC011A7 --max-macro-steps 10000 | tee huge-integer-report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: collatz-standard-polynomial-report-${{ github.run_id }}
+          path: huge-integer-report.txt
+          if-no-files-found: error

@@ -23,3 +23,10 @@ The CUDA workflow compiles with NVCC in an NVIDIA CUDA devel container. Standard
 ## Scaling
 
 The latest public exhaustive verification located for this work is about 2075*2^60 (roughly 2^71.02). Small CI tests do not exceed that bound and cannot establish convergence for every positive integer.
+## Large individual-integer experiment
+
+`research/huge_integer/verify_random.cpp` is an independent GMP implementation of the standard-polynomial method described by Elsenhans (Research in Number Theory, published 24 November 2026). It represents each fixed-residue macro-step as `(a*n+b)/2^c`, constructs it by binary splitting, and evaluates it with GMP.
+
+The CI job first tests every residue family up to 16 steps against scalar iteration, then tests one deterministic pseudo-random integer with a target length of about 10 million decimal digits. This single-integer experiment is not an interval verification, not a proof, and not a record: Elsenhans reports tests up to 10 billion decimal digits and a largest input of 20 billion digits (about 8 GB of binary data; 70 GB peak memory).
+
+The asymptotic complexity stated in that paper is conditional on a quantitative stopping-time hypothesis. The program therefore reports an observed trajectory for one generated input; it does not turn the conjecture into a proof.
