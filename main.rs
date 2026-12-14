@@ -72,7 +72,7 @@ pub(crate) fn growth_sieve(k: u32, odd_steps: u32) -> bool {
 }
 
 pub(crate) fn path_merging_sieve(k: u32, odd_steps: u32, trailing_evens: u32) -> bool {
-    trailing_evens >= 2 && trailing_evens % 2 == 0 && k > 0 && odd_steps > 0
+    trailing_evens >= 2 && trailing_evens % 2 == 0 && k >= 3 && odd_steps > 0
         && growth_sieve(k - 1, odd_steps - 1)
 }
 
@@ -129,6 +129,7 @@ fn main() {
 }
 
 pub(crate) fn doubleeven(upordown: u32, i: usize) -> bool {
+    if i >= STEPSIZEINITIAL || ((upordown >> i) & 1) == 0 { return false; }
     let a = ((upordown >> i) + 1).trailing_zeros() as usize;
     if i + a + 2 > STEPSIZEINITIAL { return false; }
     if (upordown >> (i + a)) & 0b11 == 0 { return true; }
