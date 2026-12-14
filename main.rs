@@ -16,7 +16,7 @@ Note that we work with T^k(n) + 1 internally instead of T^k(n).
 use std::io::{self, Read};
 
 const MAXBITS: u32 = 50;
-const STEPSIZE: usize = 16;
+pub(crate) const STEPSIZE: usize = 16;
 const LASTBITS: u32 = 6; //tuned.
 const LASTBITSTEPS: usize = ((1 << LASTBITS) + 63)/64;
 const MAXBITSINITIAL: u32 = MAXBITS - LASTBITS;
@@ -61,6 +61,30 @@ struct PrecomputedData {
     initialbitarray: Vec<Vec<u64>>,
     magicnumbers: [u32; NUMARRAYS],
     mod9sieve: [Vec<u64>; 9],
+}
+
+/// Builds the 16-step lookup table used by search3.
+///
+/// Each entry stores the number of factors of 3 and the additive term for
+/// the affine transformation of the low 16 bits.
+pub(crate) fn precompute_multistep_array(multisteparray: &mut [u32]) {
+    assert_eq!(multisteparray.len(), 1usize << STEPSIZE);
+
+    for n0 in 0..(1u32 << STEPSIZE) {
+        let mut threepower = 0u32;
+        let mut n = n0;
+
+        for _ in 0..STEPSIZE {
+            if n & 1 == 0 {
+                n = n + n / 2;
+                threepower += 1;
+            } else {
+                n = n / 2 + 1;
+            }
+        }
+
+        multisteparray[n0 as usize] = threepower | (n << 5);
+    }
 }
 
 
@@ -108,19 +132,7 @@ fn doubleeven(upordown: u32, i: usize) -> bool {
 
 fn precompute(data: &mut PrecomputedData) {
     // First the data for doing 16 steps at a time in search3:
-    for n0 in 0..(1u32 << STEPSIZE) {
-        let mut threepower = 0u32;
-        let mut n = n0;
-        for _ in 0..STEPSIZE {
-            if n & 1 == 0 { //Have 3n+1 branch
-                n = n + n/2;
-                threepower += 1;
-            } else { //have n/2 branch
-                n = n/2 + 1;
-            }
-        }
-        data.multisteparray[n0 as usize] = threepower | (n << 5);
-    }
+    precompute_multistep_array(&mut data.multisteparray);
 
     let firstcutoff = (DENOMINATOR * THREEPOWEROFFSET - NUMERATOR * MAXBITSINITIAL) as i32;
     let cutoffs: [i32; NUMARRAYS] = std::array::from_fn(|i| firstcutoff + i as i32 * DENOMINATOR as i32);

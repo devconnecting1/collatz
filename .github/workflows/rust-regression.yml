@@ -1,0 +1,40 @@
+name: Rust regression checks
+
+on:
+  push:
+    paths:
+      - "main.rs"
+      - "tests/**"
+      - ".github/workflows/rust-regression.yml"
+  pull_request:
+    paths:
+      - "main.rs"
+      - "tests/**"
+      - ".github/workflows/rust-regression.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-regression:
+    name: Build and verify the 16-step lookup
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Prepare build directory
+        run: mkdir -p target
+
+      - name: Compile standalone Rust program
+        run: rustc --edition=2021 -C opt-level=3 main.rs -o target/collatz-rust
+
+      - name: Compile regression tests
+        run: rustc --edition=2021 --test -C opt-level=2 tests/lookup16_regression.rs -o target/lookup16-regression
+
+      - name: Run regression tests
+        run: target/lookup16-regression
